@@ -187,6 +187,18 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(q["personal"], [])
 
 
+    def test_manual_list_blocks_retry(self):
+        link = "https://job-boards.greenhouse.io/muonspace/jobs/2"
+        values = self.log(["", "", "", "", "Muon Space", "Thermal Engineering Intern (Summer 2027)", "", link, ""])
+        path = self.repo / "manual_review.json"
+        self.assertTrue(aa.mark_manual({"link": link, "reason": "CAPTCHA"}, path))
+        self.assertFalse(aa.mark_manual({"link": link, "reason": "again"}, path))
+        links = {i["link"] for i in aa.load_manual_list(path)}
+        q = aa.build_queue(values, [], 10, self.repo, manual_links=links)
+        self.assertEqual((q["forms"], len(q["already_done"])), ([], 1))
+        self.assertEqual(aa.load_manual_list(self.repo / "missing.json"), [])
+
+
 class CompanyTest(unittest.TestCase):
     def test_keys(self):
         k = aa.company_key

@@ -270,6 +270,33 @@ def _history_urls(history_values: list) -> set:
             if any(outcome.startswith(s) for s in MANUAL_STATUSES)}
 
 
+MANUAL_LIST = REPO / "documents" / "auto-apply" / "manual_review.json"
+
+
+def load_manual_list(path=MANUAL_LIST) -> list:
+    """Roles a live run failed on (Needs Manual Review / Unconfirmed submit).
+
+    User rule (2026-11-28): a failed role is deleted from the Auto-Apply Runs tab and its Log row is
+    kept untouched for the user to apply manually. This local file is what stops the queue from
+    retrying it. Delete an entry to re-queue that role.
+    """
+    p = Path(path)
+    if not p.exists():
+        return []
+    return json.loads(p.read_text(encoding="utf-8") or "[]")
+
+
+def mark_manual(entry: dict, path=MANUAL_LIST) -> bool:
+    """Add a failed role (keyed by link). Returns False if it was already listed."""
+    items = load_manual_list(path)
+    if any(i.get("link") == entry["link"] for i in items):
+        return False
+    items.append(entry)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(items, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return True
+
+
 def _dry_ready_urls(history_values: list) -> set:
     """Links whose latest history row is a clean dry run (used to walk the queue in dry mode)."""
     latest = {}
@@ -281,8 +308,10 @@ def _dry_ready_urls(history_values: list) -> set:
 
 def build_queue(log_values: list, history_values: list, max_forms: int, repo: Path = REPO,
                 skip_portals=(), skip_dry_ready: bool = False, companies_values=None,
-                company_cap: int = 0) -> dict:
+                company_cap: int = 0, manual_links=()) -> dict:
     """Log rows ready to apply: link in H, date applied (B) and results (G) empty.
+
+    manual_links: links on the local manual-review list (a past run failed on them); never retried.
 
     Log columns: A due date | B date applied | C Cover Letter? | D questions? |
     E company | F position | G results | H website | I location.
@@ -307,7 +336,7 @@ def build_queue(log_values: list, history_values: list, max_forms: int, repo: Pa
             # doesn't want it re-logged as manual review on every run.
             portal_skipped.append({"row": i, "company": company, "ats": "incomplete-log-row"})
             continue
-        if link in done:
+        if link in done or link in manual_links:
             skipped.append({"row": i, "company": company, "link": link})
             continue
         item = {
@@ -503,6 +532,16 @@ def main(argv=None) -> int:
     lo, hi = config.get("delay_between_apps_sec", [45, 120])
     d.add_argument("--min", type=float, default=lo)
     d.add_argument("--max", type=float, default=hi)
+    q.add_argument("--manual-list", default=str(MANUAL_LIST), help="local list of failed roles to skip")
+    mm = sub.add_parser("mark-manual", help="record a failed role so the queue never retries it")
+    mm.add_argument("--link", required=True)
+    mm.add_argument("--company", default="")
+    mm.add_argument("--role", default="")
+    mm.add_argument("--log-row", default="")
+    mm.add_argument("--outcome", default="Needs Manual Review")
+    mm.add_argument("--reason", default="")
+    mm.add_argument("--date", default="")
+    mm.add_argument("--manual-list", default=str(MANUAL_LIST))
     hs = sub.add_parser("history-slot", help="row to overwrite for a link in Auto-Apply Runs, or 'append'")
     hs.add_argument("--history", required=True)
     hs.add_argument("--link", required=True)
@@ -513,6 +552,10 @@ def main(argv=None) -> int:
     loc.add_argument("--profile", default=str(Path.home() / ".auto-apply" / "profile.json"))
     args = ap.parse_args(argv)
 
+    if args.cmd == "mark-manual":
+        entry = {k: getattr(args, k) for k in ("date", "log_row", "company", "role", "link", "outcome", "reason")}
+        print("added" if mark_manual(entry, args.manual_list) else "already listed")
+        return 0
     if args.cmd == "history-slot":
         slot = history_slot(_load_values(args.history), args.link)
         print(slot if slot else "append")
@@ -530,7 +573,8 @@ def main(argv=None) -> int:
                           skip_portals=tuple(config.get("skip_portals", [])),
                           skip_dry_ready=args.skip_dry_ready,
                           companies_values=_load_values(args.companies) if args.companies else None,
-                          company_cap=args.company_cap)
+                          company_cap=args.company_cap,
+                          manual_links={i.get("link") for i in load_manual_list(args.manual_list)})
     elif args.cmd == "postings-cap":
         out = cap_postings(_load_values(args.postings), _load_values(args.log), args.stop_at, args.cap)
     elif args.cmd == "qbank":

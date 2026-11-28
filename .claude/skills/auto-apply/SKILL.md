@@ -67,10 +67,11 @@ stop and report it rather than reconstructing the data by hand.
      don't write history rows for them, only give the count in the summary's Run notes.
    - `forms`: rows to open in the browser (link in H, B and G empty, CV PDF found, portal not account-gated).
    - `manual`: rows the script already routed (account-gated portal, no CV, missing company/role). Record them
-     (Step 4) without opening a browser. They don't count toward the cap.
+     as failures (Step 4, live only) without opening a browser. They don't count toward the cap.
    - `over_cap`: list them in the summary as "Queued for tomorrow".
-   - `already_done`: finished in a past run; ignore. (The user re-queues a role by changing its Outcome cell
-     to `Retry`.)
+   - `already_done`: applied in a past run (Auto-Apply Runs) or on the local failed list
+     (`documents/auto-apply/manual_review.json`); ignore. The user re-queues a failed role by deleting its entry
+     from that file.
    - `personal`: Grace Gong companies outside the approved auto-apply set (rule 8). Don't open them and don't
      write history rows; list them in the summary under "Held for you to apply personally".
    - `over_company_cap`: rule 7. Don't open them and don't write history rows; list them under "Over company cap".
@@ -181,17 +182,22 @@ UIUC alum?, status). Don't search for new people and don't write to Networking.
 
 ## Step 4 - History rows (one row per role, final outcome only)
 The user wants exactly **one row per role** holding its final outcome; no attempt history.
-- **Dry run: write nothing** to `Auto-Apply Runs` (dry results go only in the summary).
-- **Live:** outcomes are `Applied`, `Needs Manual Review`, `Unconfirmed submit`. Re-read the tab into
+**Auto-Apply Runs holds only `Applied` rows** (user, 2026-11-28). A role that fails (`Needs Manual Review` or
+`Unconfirmed submit`) gets **no** row in the tab, and its Log row is left untouched (B and G stay empty) so the
+user can find it in the Log and apply by hand. Instead record it locally, so it is never retried:
+`python tools/auto_apply.py mark-manual --link <url> --company "<company>" --role "<role>" --log-row <row> --outcome "<outcome>" --reason "<blocker>" --date <YYYY-MM-DD>`.
+The blocker still goes in the morning summary. If a failed role already has a row in the tab from an older run,
+delete that row (re-read first, confirm column E is this link) and mark it manual.
+- **Dry run: write nothing** to `Auto-Apply Runs` or the failed list (dry results go only in the summary).
+- **Live, Applied:** Re-read the tab into
   `RUN_DIR/history.json`, then `python tools/auto_apply.py history-slot --history RUN_DIR/history.json --link <url>`:
-  a row number -> `update_values` that row `A:H`, overwriting it (this is how a `Retry` row gets its new result);
-  `append` -> `append_values` a new row.
+  a row number -> `update_values` that row `A:H`, overwriting it; `append` -> `append_values` a new row.
 - **The user edits this tab by hand (deletes rows), even mid-run.** So re-read it with `get_values`
   *immediately* before each write (never reuse an earlier dump); a row number from minutes ago can now point at a
   different role. Right before `update_values`, read that single row and confirm its column E is this link; if
   not, re-read and look up again. After writing, re-read the tab and confirm exactly one row has this link; if a
   second one exists, clear it (`update_values` with blanks) and note it in Run notes.
-- Row: `<YYYY-MM-DD> | <Log row> | Company | Role | Link | Outcome | Blocker or unanswered question (blank if Applied) | live`.
+- Row: `<YYYY-MM-DD> | <Log row> | Company | Role | Link | Applied | (blank) | live`.
 
 ## Step 5 - Morning summary
 Write `documents/auto-apply/morning_summary_<YYYY-MM-DD>.md` (bare full URLs, no markdown links). Several runs
