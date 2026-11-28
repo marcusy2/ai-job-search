@@ -297,6 +297,24 @@ def mark_manual(entry: dict, path=MANUAL_LIST) -> bool:
     return True
 
 
+def archive_cv(path: str, repo: Path = REPO) -> str:
+    """Move a submitted CV PDF from cv/ into cv/Applied/ (user, 2026-11-28). Returns the new path.
+
+    Only top-level cv/*.pdf files move; an existing file of the same name in cv/Applied/ is never
+    overwritten (the CV stays in cv/ and the call raises).
+    """
+    src = Path(path).resolve()
+    cv = (repo / "cv").resolve()
+    if src.parent != cv or src.suffix.lower() != ".pdf":
+        raise ValueError(f"not a top-level cv/ PDF: {src}")
+    dest = cv / "Applied" / src.name
+    if dest.exists():
+        raise FileExistsError(f"already in cv/Applied: {src.name}")
+    dest.parent.mkdir(exist_ok=True)
+    src.rename(dest)
+    return str(dest)
+
+
 def _dry_ready_urls(history_values: list) -> set:
     """Links whose latest history row is a clean dry run (used to walk the queue in dry mode)."""
     latest = {}
@@ -533,6 +551,8 @@ def main(argv=None) -> int:
     d.add_argument("--min", type=float, default=lo)
     d.add_argument("--max", type=float, default=hi)
     q.add_argument("--manual-list", default=str(MANUAL_LIST), help="local list of failed roles to skip")
+    ac = sub.add_parser("archive-cv", help="move a submitted CV PDF from cv/ to cv/Applied/")
+    ac.add_argument("file")
     mm = sub.add_parser("mark-manual", help="record a failed role so the queue never retries it")
     mm.add_argument("--link", required=True)
     mm.add_argument("--company", default="")
@@ -552,6 +572,9 @@ def main(argv=None) -> int:
     loc.add_argument("--profile", default=str(Path.home() / ".auto-apply" / "profile.json"))
     args = ap.parse_args(argv)
 
+    if args.cmd == "archive-cv":
+        print(archive_cv(args.file))
+        return 0
     if args.cmd == "mark-manual":
         entry = {k: getattr(args, k) for k in ("date", "log_row", "company", "role", "link", "outcome", "reason")}
         print("added" if mark_manual(entry, args.manual_list) else "already listed")

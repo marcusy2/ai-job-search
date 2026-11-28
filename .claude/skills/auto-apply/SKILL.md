@@ -168,7 +168,9 @@ already handled it, so skip the write and note it. Otherwise `update_values`:
 - `G<row>` = `applied` (only if `write_results_applied` is true)
 - `C<row>` (Cover Letter?) = `Yes` / `Optional` / `No` and `D<row>` (questions?) = `Yes` if custom questions were
   asked, each only if the cell is empty.
-Re-read the row and confirm the values landed.
+Re-read the row and confirm the values landed. Then move the submitted CV into `cv/Applied/` (user, 2026-11-28):
+`python tools/auto_apply.py archive-cv "<the queue item's resume path>"`. Only on a confirmed Applied, never after a
+failure or a dry run. If it reports the file is already in `cv/Applied/`, leave it and note it in Run notes.
 
 **f. Close and pace.** Close the tab (`browser_tabs` close), write the history row (Step 4, live only), then
 `browser_wait_for` this row's random delay (45-120 s) before the next form. No delay after the last one.

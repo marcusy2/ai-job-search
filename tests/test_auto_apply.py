@@ -199,6 +199,17 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(aa.load_manual_list(self.repo / "missing.json"), [])
 
 
+    def test_archive_cv(self):
+        src = self.repo / "cv" / "Marcus Yang Resume Muon Space - Thermal Engineering Intern (Summer 2027).pdf"
+        new = Path(aa.archive_cv(str(src), self.repo))
+        self.assertTrue(new.exists() and new.parent.name == "Applied" and not src.exists())
+        src.write_bytes(b"%PDF")
+        with self.assertRaises(FileExistsError):
+            aa.archive_cv(str(src), self.repo)
+        with self.assertRaises(ValueError):
+            aa.archive_cv(str(new), self.repo)  # already inside Applied/
+
+
 class CompanyTest(unittest.TestCase):
     def test_keys(self):
         k = aa.company_key
