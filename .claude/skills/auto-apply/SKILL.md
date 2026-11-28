@@ -95,6 +95,14 @@ Track for every row: outcome, blocker, every field you filled and its value sour
 
 **b. Fill** (pause `field_pause_sec` between sections with `browser_wait_for` time; type free text with
 `browser_type` `slowly: true`):
+
+**Never press Enter inside an application form** (no `browser_press_key` Enter, no `submit: true` on
+`browser_type`). On Greenhouse, an Enter in a dropdown before its options load counts as a submit attempt
+(2026-11-28 dry run); in a live run with every field filled that would submit the application early and break
+rule 4. Pick dropdown/combobox options by opening the list and **clicking** the option (`browser_click` or
+`browser_select_option`), then snapshot to confirm the value took. The only submit is the single Submit click
+in step d.
+
 | Field | Source |
 |---|---|
 | Name, email, phone, LinkedIn, website/portfolio, GitHub, school, degree, major, GPA, grad date, start date, work auth, sponsorship (now or future), citizenship / U.S. person, clearance (active / eligible / willing), criminal conviction, relocation, onsite / in office 5 days / able to commute to this location (always Yes), age, previously employed here / by any government agency, previous employers, how did you hear | `profile.json` |
