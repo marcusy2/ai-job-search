@@ -96,7 +96,8 @@ for ($i = 1; $i -le $n; $i++) {
   if (Test-Path $stop) { "[$(Get-Date -Format s)] STOP file found, ending loop" | Tee-Object -FilePath $log -Append; break }
   $r = Invoke-Batch '/auto-apply --live --max 1'
   if ($r.code -ne 0) { "[$(Get-Date -Format s)] session exited $($r.code), ending loop (brief skipped; run -Brief later)" | Tee-Object -FilePath $log -Append; exit $r.code }
-  if ($r.text -match 'AUTO_APPLY_QUEUE_EMPTY') { break }
+  # whole-line match only: a summary that merely mentions the marker must not end the loop (12-01 run stopped at 10)
+  if ($r.text -match '(?m)^\s*AUTO_APPLY_QUEUE_EMPTY\s*$') { break }
   if ($i -lt $n) { Start-Sleep -Seconds (Get-Random -Minimum $lo -Maximum ($hi + 1)) }
 }
 exit (Invoke-Batch '/auto-apply --brief').code
