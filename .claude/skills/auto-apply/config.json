@@ -12,6 +12,7 @@
     "open_postings": "Open Postings"
   },
   "company_cap": 3,
+  "auto_apply_company_cap": 2,
   "company_stop_at": 2,
   "write_results_applied": true,
   "skip_portals": ["workday", "adp"],

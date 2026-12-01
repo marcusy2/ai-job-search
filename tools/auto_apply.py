@@ -537,7 +537,7 @@ def main(argv=None) -> int:
     q.add_argument("--repo", type=Path, default=REPO, help="checkout whose cv/ and cover_letters/ to search")
     q.add_argument("--skip-dry-ready", action="store_true", help="dry mode: skip rows already dry-run clean")
     q.add_argument("--companies", help="Companies tab dump (Grace Gong auto-apply gate)")
-    q.add_argument("--company-cap", type=int, default=config.get("company_cap", 3))
+    q.add_argument("--company-cap", type=int, default=config.get("auto_apply_company_cap", 2))
     pc = sub.add_parser("postings-cap", help="Open Postings rows to keep/drop under the per-company rule")
     pc.add_argument("--postings", required=True)
     pc.add_argument("--log", required=True)
