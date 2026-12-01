@@ -31,7 +31,9 @@ that blocks a row goes to Needs Manual Review with a reason, and the run moves o
    Notes and Question Bank are read-only. **All status tracking lives in the Log** (user, 2026-11-28): never add a
    status column or status text to any other tab.
 6. **No LinkedIn Easy Apply**, no fingerprint spoofing, no CAPTCHA services. Pacing (below) is the only "stealth".
-7. **Company cap: 2-3 roles per company, 3 max** (user, 2026-11-28), counting Log rows already submitted (date in B
+7. **Company cap: 2 roles per company for auto-apply** (user, 2026-11-30; manual applies and Open Postings stay
+   at 2-3, max 3, config `company_cap`). Spreading 10 applications/day over more companies covers the list faster.
+   The count includes Log rows already submitted (date in B
    or any result in G). General Dynamics divisions count as one company; RTX units (Collins, Raytheon, Pratt &
    Whitney) stay separate. The queue script enforces this; rows past it are `over_company_cap`.
 8. **Grace Gong companies:** a company whose Companies `Source` is only "Grace Gong list" is auto-applied only when
@@ -58,11 +60,13 @@ stop and report it rather than reconstructing the data by hand.
 2. History tab `Auto-Apply Runs` (`A1:H2000`) -> `RUN_DIR/history.json`. If the tab doesn't exist, create it with
    `update_spreadsheet` (addSheet) and header row
    `Date | Log row | Company | Role | Link | Outcome | Blocker / unanswered question | Mode`, then use `[]`.
-3. Companies: `get_values` on `Companies!A1:I1000` -> `RUN_DIR/companies.json` (A Company | B Source |
+3. Companies: `get_values` on `Companies!A1:I1000`. The result is large (~66 KB) and gets saved to a tool-results
+   file: pass that saved file's path straight to `--companies` below. **Never retype it with Write** (about 17k
+   output tokens per run). Only when the result came back inline, save it as `RUN_DIR/companies.json`. Columns: (A Company | B Source |
    C What they do | D Location | E Sector | F Fit | G Outside aerospace? | H Connections / club notes |
    I Openings note).
-4. `python tools/auto_apply.py queue --log RUN_DIR/log.json --history RUN_DIR/history.json --companies RUN_DIR/companies.json --max <cap>`
-   (the per-company cap comes from config `company_cap`)
+4. `python tools/auto_apply.py queue --log RUN_DIR/log.json --history RUN_DIR/history.json --companies <saved Companies file> --max <cap>`
+   (the per-company cap comes from config `auto_apply_company_cap`, 2)
    - `portal_skipped`: Workday/ADP rows (config `skip_portals`) and Log rows missing company or position. The user doesn't want them: don't open them,
      don't write history rows for them, only give the count in the summary's Run notes.
    - `forms`: rows to open in the browser (link in H, B and G empty, CV PDF found, portal not account-gated).
@@ -231,7 +235,7 @@ can happen in one day: if the file exists, Read it and put this run's section **
 - Done so far: <e.g. "form filled, stopped at password field">
 
 ## Held for you to apply personally (Grace Gong aerospace / not Fit A)
-## Over company cap (already 3 at that company)
+## Over company cap (already 2 at that company)
 ## Queued for tomorrow (over cap)
 ## Run notes (errors, detector not run, unverified facts)
 ```
