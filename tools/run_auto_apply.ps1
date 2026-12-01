@@ -10,12 +10,15 @@
 
   Live runs start one fresh headless session per application (--max 1 each), so context never piles up
   across forms. Create documents\auto-apply\STOP to end the loop after the current application.
+  After the loop, one more session writes the company brief (documents\auto-apply\company_brief_<date>.md).
+  powershell -File tools\run_auto_apply.ps1 -Brief       # (re)build today's company brief only
 #>
 param(
   [switch]$DryRun,
   [switch]$Live,
   [int]$Max = 0,
   [switch]$Interactive,
+  [switch]$Brief,
   [string]$Model = 'sonnet'
 )
 
@@ -76,6 +79,8 @@ function Invoke-Batch([string]$p) {
   return @{ code = $LASTEXITCODE; text = ($out | Out-String) }
 }
 
+if ($Brief) { exit (Invoke-Batch '/auto-apply --brief').code }
+
 $cfg = Get-Content (Join-Path $repo '.claude\skills\auto-apply\config.json') -Raw | ConvertFrom-Json
 if ($DryRun -or (-not $Live -and $cfg.dry_run)) {
   # dry runs write nothing to the sheet, so per-app sessions would re-open the same row: keep one session
@@ -90,8 +95,8 @@ $stop = Join-Path $repo 'documents\auto-apply\STOP'
 for ($i = 1; $i -le $n; $i++) {
   if (Test-Path $stop) { "[$(Get-Date -Format s)] STOP file found, ending loop" | Tee-Object -FilePath $log -Append; break }
   $r = Invoke-Batch '/auto-apply --live --max 1'
-  if ($r.code -ne 0) { "[$(Get-Date -Format s)] session exited $($r.code), ending loop" | Tee-Object -FilePath $log -Append; exit $r.code }
+  if ($r.code -ne 0) { "[$(Get-Date -Format s)] session exited $($r.code), ending loop (brief skipped; run -Brief later)" | Tee-Object -FilePath $log -Append; exit $r.code }
   if ($r.text -match 'AUTO_APPLY_QUEUE_EMPTY') { break }
   if ($i -lt $n) { Start-Sleep -Seconds (Get-Random -Minimum $lo -Maximum ($hi + 1)) }
 }
-exit 0
+exit (Invoke-Batch '/auto-apply --brief').code
