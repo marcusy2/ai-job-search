@@ -8,11 +8,11 @@ description: >
   batch apply, submit applications
 ---
 
-# /auto-apply [--dry-run | --live] [--max N] [--brief] - Batch Auto-Apply
+# /auto-apply [--dry-run | --live] [--max N] [--prep | --item N] [--run-dir DIR] [--brief] - Batch Auto-Apply
 
 Normally started by `tools/run_auto_apply.ps1` (headless, with the Playwright MCP from `mcp.json` in this folder).
-It can also be run interactively the same way. Live runs from the launcher are **one application per session**
-(`--max 1`; the launcher loops and starts a fresh session for each form, so context doesn't pile up).
+It can also be run interactively the same way. Live runs from the launcher are a `--prep` session followed by
+**one session per application** (`--item N`); see **Batch mode** below.
 **The user is not watching. Never ask questions mid-run.** Anything
 that blocks a row goes to Needs Manual Review with a reason, and the run moves on.
 
@@ -56,6 +56,8 @@ that blocks a row goes to Needs Manual Review with a reason, and the run moves o
 ## Step 0 - Setup
 - `--brief`: skip everything below and do only **Company brief** (end of this file). It needs no browser and no
   sheet access.
+- `--prep` / `--item N`: follow **Batch mode** below. `--run-dir DIR` overrides RUN_DIR (the launcher passes it so
+  a batch that crosses midnight stays in one folder).
 - Read `config.json` (this folder) and `~/.auto-apply/profile.json`. Missing profile: write the summary with that
   error and stop.
 - Mode: `--live` -> live; `--dry-run` -> dry; neither -> `dry_run` from config. Cap: `--max N`, else
@@ -103,6 +105,25 @@ stop and report it rather than reconstructing the data by hand.
    B LinkedIn | C Company | D Role / Team | E UIUC alum? | ... | I Status). Company connections come from the
    Companies dump col H.
 7. `python tools/auto_apply.py delays --n <len(forms)>` -> one between-application pause per form.
+
+## Batch mode (`--prep`, then `--item N`; how the launcher runs live batches)
+The sheets are read once per batch, in the prep session, so per-application sessions start small.
+- **`--prep`** (no browser): Step 0 (skip the browser-tools check), then Step 1 as written, except:
+  - Run the queue with `--out RUN_DIR/queue.json`. It prints only the bucket counts.
+  - Always save `RUN_DIR/qbank_raw.json` and `RUN_DIR/networking.json` (Step 1.5 and 1.6) for the item sessions.
+  - Record every `manual` row as a failure (Step 4 `mark-manual`, live only; CAPTCHA-board rows land here too).
+  - Read `RUN_DIR/queue.json` once and write one summary section (Step 5) headed `# Auto-apply <date> <time> - batch
+    queue`, with the forms to be opened (company - role) and the Needs Manual Review / Held for you / Over company
+    cap / Queued for tomorrow / Run notes lists. The item sessions don't repeat these lists.
+  - If `forms` is empty, print `AUTO_APPLY_QUEUE_EMPTY` on its own line. Then end.
+- **`--item N`**: skip Step 1.
+  1. `python tools/auto_apply.py item --queue RUN_DIR/queue.json --index N` gives this session's one row.
+  2. Read just that Log row (`Log!A<row>:I<row>`). If column H is no longer this link (rows moved) or B or G is no
+     longer empty, don't open the form: write a one-line summary section saying why and end.
+  3. Q/A pairs: `python tools/auto_apply.py qbank --values RUN_DIR/qbank_raw.json`.
+  4. Step 2 for this row only, with no pacing wait at the end (the launcher paces). Step 3 uses
+     `RUN_DIR/networking.json` (no Companies notes in this mode). Then Step 4, and a Step 5 section covering only
+     this row (Successfully Applied or Needs Manual Review, plus Run notes).
 
 ## Step 2 - Each form row (in queue order)
 Track for every row: outcome, blocker, every field you filled and its value source, uploads, and generated text.

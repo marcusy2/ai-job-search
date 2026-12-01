@@ -99,6 +99,26 @@ def triage(url: str) -> dict:
     }
 
 
+def board_key(link: str) -> str:
+    """One company's job board: host + first path segment (Greenhouse embed: its `for` slug)."""
+    u = urlparse(link)
+    parts = [p for p in u.path.lower().split("/") if p]
+    seg = parts[0] if parts else ""
+    if seg == "embed":
+        seg = (parse_qs(u.query).get("for") or [""])[0].lower()
+    return f"{u.netloc.lower()}/{seg}"
+
+
+def captcha_boards(manual_items: list) -> set:
+    """Boards where an earlier submit hit a CAPTCHA (from the manual-review list).
+
+    Lever boards (Pivotal, Zoox, CFS, CesiumAstro) showed hCaptcha on every submit, and each
+    filled-then-blocked form cost 5-15M tokens (2026-12-01), so later rows there skip the browser.
+    """
+    return {board_key(i["link"]) for i in manual_items
+            if i.get("link") and "captcha" in f"{i.get('reason', '')} {i.get('outcome', '')}".lower()}
+
+
 def _norm(text: str) -> str:
     text = text.lower().replace("&", " and ")
     text = re.sub(r"\(.*?\)", " ", text)
@@ -326,10 +346,12 @@ def _dry_ready_urls(history_values: list) -> set:
 
 def build_queue(log_values: list, history_values: list, max_forms: int, repo: Path = REPO,
                 skip_portals=(), skip_dry_ready: bool = False, companies_values=None,
-                company_cap: int = 0, manual_links=()) -> dict:
+                company_cap: int = 0, manual_links=(), captcha=()) -> dict:
     """Log rows ready to apply: link in H, date applied (B) and results (G) empty.
 
     manual_links: links on the local manual-review list (a past run failed on them); never retried.
+    captcha: board keys (see board_key) that showed a CAPTCHA before; their rows go to `manual`
+        without opening a browser.
 
     Log columns: A due date | B date applied | C Cover Letter? | D questions? |
     E company | F position | G results | H website | I location.
@@ -375,7 +397,11 @@ def build_queue(log_values: list, history_values: list, max_forms: int, repo: Pa
             continue
         item["resume"] = find_document(company, role, repo / "cv", "resume")
         item["cover_letter"] = find_document(company, role, repo / "cover_letters", "cover")
-        if item["tier"] == "manual":
+        if board_key(link) in captcha:
+            item["tier"] = "manual"
+            item["reason"] = f"CAPTCHA on an earlier submit at {company}'s {item['ats']} board: apply by hand"
+            manual.append(item)
+        elif item["tier"] == "manual":
             manual.append(item)
         elif item["resume"] is None:
             item["tier"] = "manual"
@@ -538,6 +564,10 @@ def main(argv=None) -> int:
     q.add_argument("--skip-dry-ready", action="store_true", help="dry mode: skip rows already dry-run clean")
     q.add_argument("--companies", help="Companies tab dump (Grace Gong auto-apply gate)")
     q.add_argument("--company-cap", type=int, default=config.get("auto_apply_company_cap", 2))
+    q.add_argument("--out", help="write the full queue JSON here and print only the bucket counts")
+    it = sub.add_parser("item", help="print one queued form (prep queue file) by index")
+    it.add_argument("--queue", required=True)
+    it.add_argument("--index", type=int, required=True)
     pc = sub.add_parser("postings-cap", help="Open Postings rows to keep/drop under the per-company rule")
     pc.add_argument("--postings", required=True)
     pc.add_argument("--log", required=True)
@@ -597,7 +627,18 @@ def main(argv=None) -> int:
                           skip_dry_ready=args.skip_dry_ready,
                           companies_values=_load_values(args.companies) if args.companies else None,
                           company_cap=args.company_cap,
-                          manual_links={i.get("link") for i in load_manual_list(args.manual_list)})
+                          manual_links={i.get("link") for i in load_manual_list(args.manual_list)},
+                          captcha=captcha_boards(load_manual_list(args.manual_list)))
+        if args.out:
+            # Prep mode: the full queue goes to a file; only counts reach the model's context.
+            Path(args.out).write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
+            out = {k: len(v) for k, v in out.items()}
+    elif args.cmd == "item":
+        forms = json.loads(Path(args.queue).read_text(encoding="utf-8"))["forms"]
+        if not 0 <= args.index < len(forms):
+            print(f"no form at index {args.index} ({len(forms)} queued)")
+            return 1
+        out = forms[args.index]
     elif args.cmd == "postings-cap":
         out = cap_postings(_load_values(args.postings), _load_values(args.log), args.stop_at, args.cap)
     elif args.cmd == "qbank":

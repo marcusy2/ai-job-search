@@ -271,5 +271,30 @@ class DelaysTest(unittest.TestCase):
         self.assertGreater(len(set(d)), 10)
 
 
+class CaptchaBoardTest(unittest.TestCase):
+    def test_board_key(self):
+        self.assertEqual(aa.board_key("https://jobs.lever.co/Zoox/0c32"), "jobs.lever.co/zoox")
+        self.assertEqual(aa.board_key("https://job-boards.greenhouse.io/embed/job_app?for=voyager&token=1"),
+                         "job-boards.greenhouse.io/voyager")
+
+    def test_captcha_board_rows_go_manual(self):
+        manual = [{"link": "https://jobs.lever.co/zoox/aaa", "reason": "hCaptcha image challenge on Submit"},
+                  {"link": "https://jobs.lever.co/kairos/bbb", "reason": "Unanswered required question"}]
+        boards = aa.captcha_boards(manual)
+        self.assertEqual(boards, {"jobs.lever.co/zoox"})
+        values = [HEADER,
+                  ["", "", "", "", "Zoox", "Hardware Intern", "", "https://jobs.lever.co/zoox/ccc"],
+                  ["", "", "", "", "Kairos", "Mech Intern", "", "https://jobs.lever.co/kairos/ddd"]]
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            (repo / "cv").mkdir()
+            for c, r in [("Zoox", "Hardware Intern"), ("Kairos", "Mech Intern")]:
+                (repo / "cv" / f"Marcus Yang Resume {c} - {r}.pdf").write_bytes(b"%PDF")
+            q = aa.build_queue(values, [], 10, repo, captcha=boards)
+        self.assertEqual([i["company"] for i in q["manual"]], ["Zoox"])
+        self.assertIn("CAPTCHA", q["manual"][0]["reason"])
+        self.assertEqual([i["company"] for i in q["forms"]], ["Kairos"])
+
+
 if __name__ == "__main__":
     unittest.main()

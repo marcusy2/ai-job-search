@@ -8,8 +8,8 @@
   powershell -File tools\run_auto_apply.ps1 -Live
   powershell -File tools\run_auto_apply.ps1 -Interactive  # opens Claude Code with the Playwright MCP loaded
 
-  Live runs start one fresh headless session per application (--max 1 each), so context never piles up
-  across forms. Create documents\auto-apply\STOP to end the loop after the current application.
+  Live runs: one prep session reads the sheets and writes the queue file, then one fresh headless session
+  per queued application (--item N), so no session carries the sheet dumps or another form's context. Create documents\auto-apply\STOP to end the loop after the current application.
   After the loop, one more session writes the company brief (documents\auto-apply\company_brief_<date>.md).
   powershell -File tools\run_auto_apply.ps1 -Brief       # (re)build today's company brief only
 #>
@@ -88,16 +88,24 @@ if ($DryRun -or (-not $Live -and $cfg.dry_run)) {
   exit $r.code
 }
 
-# Live: one fresh session per application, paced like the old in-session delay
+# Live: one prep session builds the queue, then one fresh session per queued application
 $n = if ($Max -gt 0) { $Max } else { [int]$cfg.max_applications_per_day }
 $lo, $hi = $cfg.delay_between_apps_sec
 $stop = Join-Path $repo 'documents\auto-apply\STOP'
-for ($i = 1; $i -le $n; $i++) {
+$runDir = "documents/auto-apply/$(Get-Date -Format 'yyyy-MM-dd')"
+$queue = Join-Path $repo ($runDir.Replace('/', '\') + '\queue.json')
+New-Item -ItemType Directory -Force (Split-Path $queue) | Out-Null
+Remove-Item $queue -ErrorAction SilentlyContinue
+$r = Invoke-Batch "/auto-apply --live --prep --max $n --run-dir $runDir"
+if ($r.code -ne 0) { "[$(Get-Date -Format s)] prep exited $($r.code), ending (run -Brief later)" | Tee-Object -FilePath $log -Append; exit $r.code }
+if (-not (Test-Path $queue)) { "[$(Get-Date -Format s)] prep wrote no queue file, ending" | Tee-Object -FilePath $log -Append; exit 1 }
+$forms = @((Get-Content $queue -Raw | ConvertFrom-Json).forms)
+$count = [Math]::Min($n, $forms.Count)
+"[$(Get-Date -Format s)] queue: $($forms.Count) form(s), running $count" | Tee-Object -FilePath $log -Append
+for ($i = 0; $i -lt $count; $i++) {
   if (Test-Path $stop) { "[$(Get-Date -Format s)] STOP file found, ending loop" | Tee-Object -FilePath $log -Append; break }
-  $r = Invoke-Batch '/auto-apply --live --max 1'
+  $r = Invoke-Batch "/auto-apply --live --item $i --run-dir $runDir"
   if ($r.code -ne 0) { "[$(Get-Date -Format s)] session exited $($r.code), ending loop (brief skipped; run -Brief later)" | Tee-Object -FilePath $log -Append; exit $r.code }
-  # whole-line match only: a summary that merely mentions the marker must not end the loop (12-01 run stopped at 10)
-  if ($r.text -match '(?m)^\s*AUTO_APPLY_QUEUE_EMPTY\s*$') { break }
-  if ($i -lt $n) { Start-Sleep -Seconds (Get-Random -Minimum $lo -Maximum ($hi + 1)) }
+  if ($i -lt $count - 1) { Start-Sleep -Seconds (Get-Random -Minimum $lo -Maximum ($hi + 1)) }
 }
 exit (Invoke-Batch '/auto-apply --brief').code
