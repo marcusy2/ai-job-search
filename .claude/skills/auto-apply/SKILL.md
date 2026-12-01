@@ -11,7 +11,9 @@ description: >
 # /auto-apply [--dry-run | --live] [--max N] - Batch Auto-Apply
 
 Normally started by `tools/run_auto_apply.ps1` (headless, with the Playwright MCP from `mcp.json` in this folder).
-It can also be run interactively the same way. **The user is not watching. Never ask questions mid-run.** Anything
+It can also be run interactively the same way. Live runs from the launcher are **one application per session**
+(`--max 1`; the launcher loops and starts a fresh session for each form, so context doesn't pile up).
+**The user is not watching. Never ask questions mid-run.** Anything
 that blocks a row goes to Needs Manual Review with a reason, and the run moves on.
 
 ## Hard rules
@@ -40,6 +42,16 @@ that blocks a row goes to Needs Manual Review with a reason, and the run moves o
    Fit is A and "Outside aerospace?" is Yes. Aerospace/space/drone ones the user applies to personally. Never apply
    to an international company. The queue script routes these to `personal`.
 6. **No LinkedIn Easy Apply**, no fingerprint spoofing, no CAPTCHA services. Pacing (below) is the only "stealth".
+
+## Token budget (user, 2026-11-30: one long run cost ~15M tokens per submitted app)
+- **No screenshots, no image reads.** Never call `browser_take_screenshot` and never Read a .png/.jpg (both are
+  blocked by the launcher). Check the page with snapshots instead.
+- **Scope every snapshot**: after the first look at a page, `browser_snapshot` always gets `target` set to the
+  form or the section you're filling. Use `browser_find` to locate a single field. If a snapshot is saved to a
+  file, Grep it for what you need; don't Read the whole file.
+- **Read each sheet range once.** The full Log is read once per session (Step 1); later checks read only the one
+  row (`Log!A<row>:I<row>`). Question Bank and Networking are cached for the day (Step 1).
+- Don't re-read files already in context, and don't narrate field-by-field progress.
 
 ## Step 0 - Setup
 - Read `config.json` (this folder) and `~/.auto-apply/profile.json`. Missing profile: write the summary with that
@@ -79,10 +91,15 @@ stop and report it rather than reconstructing the data by hand.
    - `personal`: Grace Gong companies outside the approved auto-apply set (rule 8). Don't open them and don't
      write history rows; list them in the summary under "Held for you to apply personally".
    - `over_company_cap`: rule 7. Don't open them and don't write history rows; list them under "Over company cap".
-5. Question Bank: `get_values` on `'Question Bank'!A1:A1000` -> `RUN_DIR/qbank_raw.json`, then
+   **If `forms` is empty, print `AUTO_APPLY_QUEUE_EMPTY` on its own line** (the launcher stops looping on it),
+   record any `manual` rows, write the summary, and end.
+5. Question Bank: if `RUN_DIR/qbank_raw.json` already exists (an earlier session today), use it and skip the sheet
+   read. Otherwise `get_values` on `'Question Bank'!A1:A1000` -> `RUN_DIR/qbank_raw.json`. Then
    `python tools/auto_apply.py qbank --values RUN_DIR/qbank_raw.json` -> Q/A pairs.
-6. Contacts: `get_values` on `Networking!A1:K300` -> `RUN_DIR/networking.json` (A Name | B LinkedIn |
-   C Company | D Role / Team | E UIUC alum? | ... | I Status). Company connections come from `companies.json` col H.
+6. Contacts: only needed in Step 3, so read them there, and only if a row reached Applied / ready. Reuse
+   `RUN_DIR/networking.json` if it exists, else `get_values` on `Networking!A1:K300` -> that file (A Name |
+   B LinkedIn | C Company | D Role / Team | E UIUC alum? | ... | I Status). Company connections come from the
+   Companies dump col H.
 7. `python tools/auto_apply.py delays --n <len(forms)>` -> one between-application pause per form.
 
 ## Step 2 - Each form row (in queue order)
@@ -162,8 +179,8 @@ If a resume-parser auto-fills fields, check them against `profile.json` and fix 
    `Why-company answer failed AI detector (score X)` and save the last draft for the summary.
    If the detector venv is missing, use the draft but note `detector not run` in the summary.
 
-**d. Before submit**, `browser_take_screenshot` (fullPage) to `RUN_DIR/screens/<slug>.png` and snapshot-check that
-every required field is filled and the upload shows the right filename.
+**d. Before submit**, take one `browser_snapshot` scoped to the form (`target`) and check that every required
+field is filled and the upload shows the right filename. No screenshot.
 - **Dry run:** stop here. Report it as ready to submit in the summary only. Don't touch the Log or the history tab.
 - **Live:** click Submit once, wait up to 20 s, snapshot.
   - Confirmation page ("thank you", "application received/submitted") -> **Applied**.
@@ -174,7 +191,8 @@ every required field is filled and the upload shows the right filename.
     in the message body. Found -> Applied. Not found -> `Unconfirmed submit -
     check email/portal before re-applying`.
 
-**e. Record Applied in the Log** (live only): re-read that Log row first. If B or G is no longer empty, the user
+**e. Record Applied in the Log** (live only): re-read that one Log row first (`Log!A<row>:I<row>`, not the
+whole tab). If B or G is no longer empty, the user
 already handled it, so skip the write and note it. Otherwise `update_values`:
 - `B<row>` = today as `M/D` (e.g. `11/28`, the user's format)
 - `G<row>` = `applied` (only if `write_results_applied` is true)

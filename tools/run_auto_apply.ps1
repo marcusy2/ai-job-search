@@ -7,12 +7,16 @@
   powershell -File tools\run_auto_apply.ps1 -DryRun -Max 3
   powershell -File tools\run_auto_apply.ps1 -Live
   powershell -File tools\run_auto_apply.ps1 -Interactive  # opens Claude Code with the Playwright MCP loaded
+
+  Live runs start one fresh headless session per application (--max 1 each), so context never piles up
+  across forms. Create documents\auto-apply\STOP to end the loop after the current application.
 #>
 param(
   [switch]$DryRun,
   [switch]$Live,
   [int]$Max = 0,
-  [switch]$Interactive
+  [switch]$Interactive,
+  [string]$Model = 'sonnet'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,11 +51,13 @@ $denied = @(
   'mcp__claude_ai_Gmail__send_message', 'mcp__claude_ai_Gmail__reply', 'mcp__claude_ai_Gmail__forward',
   'mcp__claude_ai_Gmail__create_draft', 'mcp__claude_ai_Gmail__trash_message', 'mcp__claude_ai_Gmail__trash_thread',
   'mcp__claude_ai_Google_Sheets__batch_clear_values', 'mcp__claude_ai_Google_Drive__trash_file',
-  'mcp__claude_ai_Google_Drive__share_file'
+  'mcp__claude_ai_Google_Drive__share_file',
+  # token guards: one screenshot or PNG read cost 50-500k chars of context (2026-11-30)
+  'mcp__playwright__browser_take_screenshot', 'Read(**/*.png)', 'Read(**/*.jpg)'
 )
 
 if ($Interactive) {
-  claude --mcp-config $mcp --allowedTools $allowed --disallowedTools $denied
+  claude --model $Model --mcp-config $mcp --allowedTools $allowed --disallowedTools $denied
   exit $LASTEXITCODE
 }
 
@@ -62,6 +68,30 @@ $log = Join-Path $logDir ("run_{0}.log" -f (Get-Date -Format 'yyyy-MM-dd_HHmm'))
 # Windows PowerShell turns any native stderr line into an error record; with 'Stop'
 # a harmless CLI warning would abort the run, so relax it for the claude call.
 $ErrorActionPreference = 'Continue'
-claude -p $prompt --mcp-config $mcp --allowedTools $allowed --disallowedTools $denied 2>&1 |
-  Tee-Object -FilePath $log -Append
-exit $LASTEXITCODE
+
+function Invoke-Batch([string]$p) {
+  "[$(Get-Date -Format s)] session: $p" | Out-File $log -Encoding utf8 -Append
+  $out = claude -p $p --model $Model --mcp-config $mcp --allowedTools $allowed --disallowedTools $denied 2>&1 |
+    Tee-Object -FilePath $log -Append
+  return @{ code = $LASTEXITCODE; text = ($out | Out-String) }
+}
+
+$cfg = Get-Content (Join-Path $repo '.claude\skills\auto-apply\config.json') -Raw | ConvertFrom-Json
+if ($DryRun -or (-not $Live -and $cfg.dry_run)) {
+  # dry runs write nothing to the sheet, so per-app sessions would re-open the same row: keep one session
+  $r = Invoke-Batch $prompt
+  exit $r.code
+}
+
+# Live: one fresh session per application, paced like the old in-session delay
+$n = if ($Max -gt 0) { $Max } else { [int]$cfg.max_applications_per_day }
+$lo, $hi = $cfg.delay_between_apps_sec
+$stop = Join-Path $repo 'documents\auto-apply\STOP'
+for ($i = 1; $i -le $n; $i++) {
+  if (Test-Path $stop) { "[$(Get-Date -Format s)] STOP file found, ending loop" | Tee-Object -FilePath $log -Append; break }
+  $r = Invoke-Batch '/auto-apply --live --max 1'
+  if ($r.code -ne 0) { "[$(Get-Date -Format s)] session exited $($r.code), ending loop" | Tee-Object -FilePath $log -Append; exit $r.code }
+  if ($r.text -match 'AUTO_APPLY_QUEUE_EMPTY') { break }
+  if ($i -lt $n) { Start-Sleep -Seconds (Get-Random -Minimum $lo -Maximum ($hi + 1)) }
+}
+exit 0
